@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AnomalyIQ</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+
+    <!-- Setup Toasts -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <!-- API Connection Status Banner (if offline) -->
+    <div id="offline-banner" class="offline-banner hidden">
+        API Offline — make sure Flask server is running on port 8000
+    </div>
+
+    <!-- Fixed Navbar -->
+    <nav class="navbar">
+        <div class="nav-left">
+            <div class="logo-icon"></div>
+            <span class="logo-text">AnomalyIQ</span>
+        </div>
+        <div class="nav-center">
+            <button class="nav-link active" data-target="dashboard">Dashboard</button>
+            <button class="nav-link" data-target="analysis">Analysis</button>
+            <button class="nav-link" data-target="anomalies">Anomalies</button>
+            <button class="nav-link" data-target="clusters">Clusters</button>
+        </div>
+        <div class="nav-right">
+            <div class="status-pill">
+                <span id="api-status-dot" class="status-dot green"></span>
+                <span id="api-status-text">Connected</span>
+            </div>
+            <div id="last-run-timestamp" class="last-run-time">Never Run</div>
+        </div>
+    </nav>
+
+    <!-- Main Container Background Grid -->
+    <div class="grid-background"></div>
+
+    <main class="content">
+
+        <!-- SECTION: Dashboard -->
+        <section id="dashboard" class="page-section active">
+            <div class="section-header">
+                <h2>Dashboard Overview</h2>
+                <div class="export-btn-container hidden"></div>
+            </div>
+            
+            <div id="dashboard-empty" class="empty-state">
+                <div class="illustration"></div>
+                <p>No analysis run yet. Upload a log file to get started.</p>
+                <button class="btn primary-btn goto-analysis-btn">Start Analysis</button>
+            </div>
+
+            <div id="dashboard-content" class="hidden">
+                <!-- Top 4 Cards -->
+                <div class="stat-cards-row">
+                    <div class="stat-card">
+                        <div class="stat-icon icon-logs"></div>
+                        <div class="stat-label">Total Logs Analysed</div>
+                        <div class="stat-value" id="stat-total-logs">0</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon icon-alert"></div>
+                        <div class="stat-label">Total Anomalies</div>
+                        <div class="stat-value" id="stat-total-anomalies">0</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon icon-cluster"></div>
+                        <div class="stat-label">Clusters Detected</div>
+                        <div class="stat-value" id="stat-n-clusters">0</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon icon-clock"></div>
+                        <div class="stat-label">Pipeline Duration</div>
+                        <div class="stat-value" id="stat-duration">0s</div>
+                    </div>
+                </div>
+
+                <!-- Charts Row -->
+                <div class="charts-row">
+                    <div class="chart-card">
+                        <h3>Severity Breakdown</h3>
+                        <div class="chart-container">
+                            <canvas id="severityChart"></canvas>
+                        </div>
+                    </div>
+                    <div class="chart-card">
+                        <h3>Top Attack Types</h3>
+                        <div class="chart-container">
+                            <canvas id="attackTypeChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Models Used Strip -->
+                <div class="models-strip">
+                    <h3>Models Utilised</h3>
+                    <div class="badges-container" id="models-used-container">
+                        <!-- badge populated by JS -->
+                    </div>
+                </div>
+
+                <!-- Recent Anomalies Preview -->
+                <div class="recent-anomalies-card">
+                    <div class="card-header">
+                        <h3>Top 10 Critical Anomalies</h3>
+                        <button class="btn small-btn goto-anomalies-btn">View All</button>
+                    </div>
+                    <div class="table-container">
+                        <table class="data-table" id="dashboard-anomalies-table">
+                            <thead>
+                                <tr>
+                                    <th>Severity</th>
+                                    <th>Attack Type</th>
+                                    <th>Source IP</th>
+                                    <th>URL Path</th>
+                                    <th>Fused Score</th>
+                                    <th>Vote Count</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <!-- JS content -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- SECTION: Analysis -->
+        <section id="analysis" class="page-section">
+            <div class="section-header">
+                <h2>Log Pipeline Execution</h2>
+            </div>
+            
+            <div class="analysis-container">
+                <!-- IDLE STATE -->
+                <div id="analysis-idle" class="upload-card">
+                    <div class="drop-zone" id="drop-zone">
+                        <div class="upload-icon"></div>
+                        <p>Drag & drop your log file here or click to browse</p>
+                        <input type="file" id="file-input" hidden accept=".log,.csv,.txt">
+                    </div>
+                    <div id="file-info" class="file-info hidden">
+                        <span id="file-name"></span>
+                        <span id="file-size"></span>
+                    </div>
+                    <div class="toggle-container">
+                        <label class="switch">
+                            <input type="checkbox" id="llm-toggle" checked>
+                            <span class="slider round"></span>
+                        </label>
+                        <span class="toggle-label">Enable LLM Classification</span>
+                    </div>
+                    <button class="btn primary-btn full-width" id="run-analysis-btn" disabled>Run Analysis</button>
+                    <div id="analysis-last-run" class="last-run-small"></div>
+                </div>
+
+                <!-- RUNNING STATE -->
+                <div id="analysis-running" class="pipeline-running-state hidden">
+                    <div class="running-header">
+                        <h3>Analysis in Progress...</h3>
+                        <div class="live-metrics">
+                            <div class="metric"><span class="metric-val" id="live-time">0</span>s elapsed</div>
+                        </div>
+                    </div>
+                    
+                    <div class="timeline-container">
+                        <div class="timeline-line"></div>
+                        
+                        <!-- Stages -->
+                        <div class="timeline-stage waiting" id="stage-1">
+                            <div class="stage-circle">1</div>
+                            <div class="stage-content">
+                                <h4>Ingest & Parse</h4>
+                                <p>Extracting network records from file.</p>
+                                <div class="stage-progress"><div class="bar"></div></div>
+                            </div>
+                        </div>
+                        <div class="timeline-stage waiting" id="stage-2">
+                            <div class="stage-circle">2</div>
+                            <div class="stage-content">
+                                <h4>Feature Engineering</h4>
+                                <p>Building vector matrices for ML.</p>
+                                <div class="stage-progress"><div class="bar"></div></div>
+                            </div>
+                        </div>
+                        <div class="timeline-stage waiting" id="stage-3">
+                            <div class="stage-circle">3</div>
+                            <div class="stage-content">
+                                <h4>Detect</h4>
+                                <p>Running Autoencoder, IF, SVM, & LOF.</p>
+                                <div class="stage-progress"><div class="bar"></div></div>
+                            </div>
+                        </div>
+                        <div class="timeline-stage waiting" id="stage-4">
+                            <div class="stage-circle">4</div>
+                            <div class="stage-content">
+                                <h4>Ensemble</h4>
+                                <p>Polling majority votes across models.</p>
+                                <div class="stage-progress"><div class="bar"></div></div>
+                            </div>
+                        </div>
+                        <div class="timeline-stage waiting" id="stage-5">
+                            <div class="stage-circle">5</div>
+                            <div class="stage-content">
+                                <h4>Cluster</h4>
+                                <p>Mapping anomalies via HDBSCAN.</p>
+                                <div class="stage-progress"><div class="bar"></div></div>
+                            </div>
+                        </div>
+                        <div class="timeline-stage waiting" id="stage-6">
+                            <div class="stage-circle">6</div>
+                            <div class="stage-content">
+                                <h4>LLM Analysis</h4>
+                                <p>Azure OpenAI Threat Classification.</p>
+                                <div class="stage-progress"><div class="bar"></div></div>
+                            </div>
+                        </div>
+                        <div class="timeline-stage waiting" id="stage-7">
+                            <div class="stage-circle">7</div>
+                            <div class="stage-content">
+                                <h4>Export</h4>
+                                <p>Persisting anomalies to JSON and CSV.</p>
+                                <div class="stage-progress"><div class="bar"></div></div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div id="success-banner" class="success-banner hidden">
+                        Analysis Complete! <span id="success-anom-count"></span> anomalies detected in <span id="success-duration"></span>s.
+                        <button class="btn small-btn goto-anomalies-btn">View Results</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- SECTION: Anomalies -->
+        <section id="anomalies" class="page-section">
+            <div class="section-header">
+                <h2>Anomaly Explorer</h2>
+                <button class="btn small-btn outline-btn" id="export-csv-btn">Export CSV</button>
+            </div>
+            
+            <div class="controls-bar">
+                <div class="filters-left">
+                    <div class="pill-group" id="severity-filters">
+                        <button class="pill active" data-val="ALL">ALL</button>
+                        <button class="pill" data-val="Critical">Critical</button>
+                        <button class="pill" data-val="High">High</button>
+                        <button class="pill" data-val="Medium">Medium</button>
+                        <button class="pill" data-val="Low">Low</button>
+                    </div>
+                    
+                    <select class="dark-select" id="attack-type-filter">
+                        <option value="ALL">All Attack Types</option>
+                    </select>
+                    
+                    <select class="dark-select" id="cluster-filter">
+                        <option value="ALL">All Clusters</option>
+                    </select>
+                    
+                    <div class="slider-group">
+                        <label>Min Votes: <span id="vote-count-label">1</span></label>
+                        <input type="range" id="vote-filter" min="1" max="4" value="1">
+                    </div>
+                    
+                    <div class="search-box">
+                        <input type="text" id="anomaly-search" placeholder="Search IP, Path, Type...">
+                    </div>
+                </div>
+                
+                <div class="sort-right">
+                    <span class="showing-text" id="showing-text">Showing 0 anomalies</span>
+                    <select class="dark-select" id="sort-by">
+                        <option value="fused_score">Sort: Fused Score</option>
+                        <option value="severity">Sort: Severity</option>
+                        <option value="vote_count">Sort: Vote Count</option>
+                    </select>
+                    <button class="icon-btn" id="sort-order" data-dir="desc">↓</button>
+                </div>
+            </div>
+            
+            <div class="table-container full-height">
+                <table class="data-table interactive-table" id="main-anomalies-table">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Severity</th>
+                            <th>Attack Type</th>
+                            <th>Source IP</th>
+                            <th>URL Path</th>
+                            <th>Fused Score</th>
+                            <th>Votes</th>
+                            <th>Models</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <!-- JS content -->
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- SECTION: Clusters -->
+        <section id="clusters" class="page-section">
+            <div class="section-header">
+                <h2>Threat Clusters</h2>
+            </div>
+            
+            <div class="pca-container">
+                <h3>Global Anomaly Topology</h3>
+                <div class="chart-container" style="height: 300px;">
+                    <canvas id="pcaChart"></canvas>
+                </div>
+            </div>
+            
+            <div class="cluster-grid" id="cluster-grid">
+                <!-- JS content -->
+            </div>
+            
+            <h3 class="mt-4 hidden" id="noise-title">Unclustered Anomalies (Noise)</h3>
+            <div class="cluster-grid" id="noise-cluster-grid"></div>
+        </section>
+
+    </main>
+
+    <!-- Modal for Anomaly Details -->
+    <div id="anomaly-modal" class="modal-overlay hidden">
+        <div class="modal-content">
+            <button class="close-modal">&times;</button>
+            <div class="modal-header">
+                <h2>Anomaly Details <span id="modal-idx" class="monotext"></span></h2>
+                <div class="modal-nav">
+                    <button class="icon-btn" id="modal-prev">← Prev</button>
+                    <button class="icon-btn" id="modal-next">Next →</button>
+                </div>
+            </div>
+            
+            <div class="modal-grid">
+                <!-- Col 1 -->
+                <div class="modal-col">
+                    <h3>Log Details</h3>
+                    <div class="detail-group">
+                        <div class="badge-row">
+                            <span class="method-badge" id="modal-method"></span>
+                            <span class="status-badge" id="modal-status"></span>
+                        </div>
+                        <div class="timestamp" id="modal-time"></div>
+                    </div>
+                    
+                    <div class="detail-row">
+                        <span class="label">Source IP:</span>
+                        <span class="monotext highlight-text" id="modal-ip"></span>
+                    </div>
+                    
+                    <div class="detail-row block">
+                        <span class="label">URL Path & Query:</span>
+                        <div class="code-block url-block" id="modal-url"></div>
+                    </div>
+                    
+                    <div class="detail-row">
+                        <span class="label">User Agent:</span>
+                        <div class="monotext small-text" id="modal-ua"></div>
+                    </div>
+                    
+                    <div class="detail-row">
+                        <span class="label">Bytes:</span>
+                        <span class="monotext" id="modal-bytes"></span>
+                    </div>
+                    <div class="detail-row">
+                        <span class="label">Response Time:</span>
+                        <span class="monotext" id="modal-resp"></span>
+                    </div>
+                </div>
+
+                <!-- Col 2 -->
+                <div class="modal-col">
+                    <h3>Detection Analysis</h3>
+                    <div id="modal-iscritical" class="critical-badge hidden">CRITICAL 10%</div>
+                    
+                    <div class="gauge-container">
+                        <div class="gauge-circle" id="modal-gauge">
+                            <span id="modal-fused">0.00</span>
+                        </div>
+                        <div class="gauge-label">Fused Score</div>
+                    </div>
+                    
+                    <div class="vote-summary" id="modal-votes"></div>
+                    <div class="model-bars" id="modal-model-bars">
+                        <!-- JS bars -->
+                    </div>
+                </div>
+
+                <!-- Col 3 -->
+                <div class="modal-col">
+                    <h3>LLM Classification</h3>
+                    
+                    <div class="llm-header">
+                        <div id="modal-attack-type" class="attack-title"></div>
+                        <span id="modal-sev-badge" class="severity-badge"></span>
+                    </div>
+                    
+                    <div class="confidence-bar-container">
+                        <div class="conf-label">Confidence: <span id="modal-conf"></span>%</div>
+                        <div class="conf-track"><div class="conf-fill" id="modal-conf-fill"></div></div>
+                    </div>
+                    
+                    <div class="detail-row block">
+                        <span class="label">AI Reasoning:</span>
+                        <blockquote class="reasoning-block" id="modal-reasoning"></blockquote>
+                    </div>
+                    
+                    <div class="detail-row block">
+                        <span class="label">Common Pattern:</span>
+                        <div class="code-block pattern-block" id="modal-pattern"></div>
+                    </div>
+                    
+                    <div class="cluster-link-row">
+                        <button class="btn secondary-btn" id="modal-goto-cluster">View Parent Cluster</button>
+                    </div>
+                </div>
+            </div>
+            
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,81 @@
+import os
+import json
+import pandas as pd
+from .config import OUTPUT_DIR
+
+def export_results(meta, clusters, df_anom, df_logs, pca_df_anom, loaded_models):
+    anomalies = []
+    logs_dict = df_logs.to_dict(orient='index')
+    
+    cluster_map = {c['cluster_id']: c for c in clusters}
+    
+    for idx, row in df_anom.iterrows():
+        cid = int(pca_df_anom.at[idx, 'cluster_id']) if not pca_df_anom.empty else -1
+        c_mapped = cluster_map.get(cid, {})
+        
+        anom_item = {
+            "row_index": int(idx),
+            "cluster_id": cid,
+            "fused_score": float(row['fused_score']),
+            "vote_count": int(row['vote_count']),
+            "is_critical": bool(row.get('is_critical', False)),
+            "attack_type": c_mapped.get("attack_type", "Unknown"),
+            "severity": c_mapped.get("severity", "Unknown"),
+            "confidence": float(c_mapped.get("confidence", 0.0)),
+            "model_scores": {m: float(row.get(f"score_{m}", 0.0)) for m in loaded_models},
+            "model_flags": {m: bool(row.get(f"flag_{m}", False)) for m in loaded_models},
+            "pca_x": float(pca_df_anom.at[idx, 'pca_x']) if not pca_df_anom.empty else 0.0,
+            "pca_y": float(pca_df_anom.at[idx, 'pca_y']) if not pca_df_anom.empty else 0.0,
+            "log": logs_dict[idx]
+        }
+        anomalies.append(anom_item)
+        
+    out_json = {
+        "meta": meta,
+        "clusters": clusters,
+        "anomalies": anomalies
+    }
+    
+    json_path = os.path.join(OUTPUT_DIR, 'results.json')
+    try:
+        with open(json_path, 'w') as f:
+            json.dump(out_json, f, indent=2)
+    except PermissionError:
+        import time
+        json_path = os.path.join(OUTPUT_DIR, f'results_{int(time.time())}.json')
+        with open(json_path, 'w') as f:
+            json.dump(out_json, f, indent=2)
+        
+    flat_anomalies = []
+    for a in anomalies:
+        flat = {}
+        for k, v in a.items():
+            if isinstance(v, dict):
+                for k2, v2 in v.items():
+                    flat[f"{k}.{k2}"] = v2
+            else:
+                flat[k] = v
+        flat_anomalies.append(flat)
+        
+    df_csv = pd.DataFrame(flat_anomalies)
+    csv_path = os.path.join(OUTPUT_DIR, 'results.csv')
+    try:
+        if not df_csv.empty:
+            df_csv.to_csv(csv_path, index=False)
+        else:
+            pd.DataFrame().to_csv(csv_path, index=False)
+    except PermissionError:
+        import time
+        csv_path = os.path.join(OUTPUT_DIR, f'results_{int(time.time())}.csv')
+        if not df_csv.empty:
+            df_csv.to_csv(csv_path, index=False)
+        else:
+            pd.DataFrame().to_csv(csv_path, index=False)
+        
+    try:
+        with open(os.path.join(OUTPUT_DIR, 'results_cache.json'), 'w') as f:
+            json.dump(out_json, f)
+    except Exception:
+        pass # If cache is locked, just skip caching for this specific call to prevent HTTP 500
+
+    return json_path, csv_path

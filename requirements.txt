@@ -1,0 +1,9 @@
+pandas
+numpy
+scikit-learn
+tensorflow
+hdbscan
+openai
+flask
+werkzeug
+joblib
