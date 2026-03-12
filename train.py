@@ -1,67 +1,73 @@
 import argparse
 import pandas as pd
-from pipeline.ingestor import build_features
+from pipeline.ingestor import build_features, process_logs_from_file
 from pipeline.detector import AnomalyDetector
 
-def map_csv_columns(df):
-    col_map = {}
-    for c in df.columns:
-        cl = c.lower()
-        if 'status' in cl: col_map[c] = 'status_code'
-        elif 'byte' in cl: col_map[c] = 'bytes_transferred'
-        elif 'time' in cl or 'resp' in cl: col_map[c] = 'response_time_ms'
-        elif 'method' in cl: col_map[c] = 'http_method'
-        elif 'query' in cl: col_map[c] = 'query_string'
-        elif 'path' in cl or 'url' in cl: col_map[c] = 'url_path'
-        elif 'ip' in cl and ('src' in cl or 'source' in cl): col_map[c] = 'source_ip'
-        
-    return df.rename(columns=col_map)
+EXPECTED_URL_COLS = [
+    "url_length", "url_depth", "dotdot_count",
+    "sql_keyword_count", "url_entropy"
+]
+
 
 def run_train(input_csv):
-    print(f"Loading data from {input_csv}...")
-    
-    df = None
-    print("Reading file directly with log_parser to avoid pandas C-engine crashes...")
+    print(f"\n[train] Loading data from: {input_csv}")
     from pipeline.ingestor import process_logs_from_file
     df = process_logs_from_file(input_csv)
-    
-    print(f"Loaded {len(df)} rows.")
-    
-    for col in ['status_code', 'bytes_transferred', 'response_time_ms']:
+    print(f"[train] Loaded {len(df):,} rows.")
+
+    # Fill defaults for any missing canonical columns
+    for col, default in [
+        ('status_code', 200),
+        ('bytes_transferred', 0),
+        ('response_time_ms', 0),
+    ]:
         if col not in df.columns:
-            df[col] = 200 if col == 'status_code' else 0
-            
-    for col in ['http_method', 'url_path', 'query_string', 'source_ip']:
+            df[col] = default
+
+    for col, default in [
+        ('http_method', 'GET'),
+        ('url_path', ''),
+        ('query_string', ''),
+        ('user_agent', ''),
+        ('source_ip', ''),
+    ]:
         if col not in df.columns:
-            df[col] = ''
-            if col == 'http_method':
-                df[col] = 'GET'
-                
-    detector = AnomalyDetector()
-    
-    print("Building features...")
+            df[col] = default
+
+    print("[train] Building feature matrices (with URL security features)...")
     feat_ae, feat_tree, scaler = build_features(df, scaler=None, is_train=True)
+
+    # Validate that URL features were produced
+    missing = [c for c in EXPECTED_URL_COLS if c not in feat_ae.columns]
+    if missing:
+        raise RuntimeError(
+            f"URL features missing from feat_ae: {missing}. "
+            f"Check ingestor.py extract_url_features()."
+        )
+    print(f"[train] Feature shape: AE={feat_ae.shape}, Tree={feat_tree.shape}")
+
+    detector = AnomalyDetector()
     detector.meta['scaler'] = scaler
-    
-    print("Training Autoencoder...")
+
+    print("[train] Training Autoencoder...")
     detector.train_ae(feat_ae.values)
-    
-    print("Training Isolation Forest...")
+
+    print("[train] Training Isolation Forest...")
     detector.train_if(feat_tree.values)
-    
-    print("Training One-Class SVM...")
+
+    print("[train] Training One-Class SVM (subsampled to 5k)...")
     detector.train_ocsvm(feat_tree.values)
-    
-    print("Training Local Outlier Factor...")
+
+    print("[train] Training Local Outlier Factor...")
     detector.train_lof(feat_tree.values)
-    
-    print("Saving models...")
+
+    print("[train] Saving models to pipeline/models/...")
     detector.save_models()
-    print("Done!")
+    print("[train] Done! All models saved.")
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="Log Anomaly Trainer")
-    parser.add_argument('--input', required=True, help="Path to training CSV file")
+    parser.add_argument('--input', required=True, help="Path to training CSV/log file")
     args = parser.parse_args()
-    
     run_train(args.input)
